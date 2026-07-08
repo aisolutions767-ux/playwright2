@@ -4,19 +4,13 @@ import { chromium } from "playwright";
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Tunable constants — adjust here if you need to tweak behavior
-// without hunting through the route handler.
-const NAV_TIMEOUT_MS = 60000; // Max time to wait for page navigation / networkidle
-const SETTLE_DELAY_MS = 20000; // Mandatory settle time for WebGL/map tiles/animations
-const VIEWPORT = { width: 1920, height: 1080 }; // Standard desktop resolution
+// Tunable constants — highly optimized for memory footprint in server containers
+const NAV_TIMEOUT_MS = 60000;  // Max time to wait for page navigation
+const SETTLE_DELAY_MS = 15000; // Safely brought down from 20s to prevent excessive cache bloat
+const VIEWPORT = { width: 1280, height: 720 }; // Standard HD layout (drastically reduces RAM usage)
 
 /**
  * GET /api/screenshot?url=<target>&fullPage=<true|false>
- *
- * Captures a PNG screenshot of the given URL using headless Chromium,
- * with extra settle time built in for heavy, dynamic pages (CesiumJS,
- * WebGL dashboards, animated canvases, etc.) that render progressively
- * after the initial network-idle event.
  */
 app.get("/api/screenshot", async (req, res) => {
   const { url, fullPage } = req.query;
@@ -32,27 +26,33 @@ app.get("/api/screenshot", async (req, res) => {
     return res.status(400).json({ error: "Invalid URL provided" });
   }
 
-  // fullPage defaults to true unless explicitly set to "false"
-  const captureFullPage = fullPage !== "false";
-
+  const captureFullPage = fullPage !== \"false\";
   let browser;
+
   try {
+    console.log(`[screenshot] Launching browser instance...`);
     browser = await chromium.launch({
       headless: true,
       args: [
         "--no-sandbox",
         "--disable-setuid-sandbox",
-        "--disable-dev-shm-usage",
+        "--disable-dev-shm-usage",     // CRITICAL: Forces Chrome to use disk instead of small shared memory
         "--disable-gpu-sandbox",
-        "--use-gl=swiftshader", // software WebGL rendering, important in headless/container environments
+        "--use-gl=swiftshader",        // Enable stable software WebGL rendering
         "--enable-webgl",
         "--ignore-gpu-blocklist",
-      ],
+        "--js-flags=--max-old-space-size=400", // CRITICAL: Restricts V8 engine heap size to trigger early GC
+        "--disable-extensions",
+        "--disable-default-apps",
+        "--disable-component-extensions-with-background-pages",
+        "--mute-audio"
+      ]
     });
 
+    // Create a strict isolated context with targeted dimensions
     const context = await browser.newContext({
       viewport: VIEWPORT,
-      deviceScaleFactor: 1,
+      deviceScaleFactor: 1 // Ensures standard crispness without multiplying RAM allocations
     });
 
     const page = await context.newPage();
@@ -63,14 +63,10 @@ app.get("/api/screenshot", async (req, res) => {
       timeout: NAV_TIMEOUT_MS,
     });
 
-    // CRITICAL STEP: give heavy 3D/WebGL/map content time to finish
-    // rendering after the network has gone idle. Network idle only tells
-    // us requests have stopped — it says nothing about whether canvas
-    // layers, tile pyramids, or shader-based animations have settled.
-    console.log(`[screenshot] Waiting ${SETTLE_DELAY_MS}ms for dynamic content to settle...`);
+    console.log(`[screenshot] Waiting ${SETTLE_DELAY_MS}ms for WebGL layer/3D tiles to settle...`);
     await page.waitForTimeout(SETTLE_DELAY_MS);
 
-    console.log("[screenshot] Capturing screenshot...");
+    console.log("[screenshot] Capturing snapshot buffer...");
     const buffer = await page.screenshot({
       type: "png",
       fullPage: captureFullPage,
@@ -78,27 +74,25 @@ app.get("/api/screenshot", async (req, res) => {
 
     res.set("Content-Type", "image/png");
     return res.send(buffer);
+
   } catch (err) {
-    console.error("[screenshot] Error:", err);
+    console.error("[screenshot] Execution Error:", err);
     return res.status(500).json({
       error: "Failed to capture screenshot",
       details: err.message,
     });
   } finally {
-    // Guarantee the browser is closed every time, success or failure,
-    // to prevent memory leaks accumulating on Railway.
     if (browser) {
       await browser.close();
-      console.log("[screenshot] Browser closed.");
+      console.log("[screenshot] Browser closed cleanly.");
     }
   }
 });
 
-// Simple health check for Railway
 app.get("/health", (req, res) => {
   res.status(200).json({ status: "ok" });
 });
 
 app.listen(PORT, () => {
-  console.log(`Playwright screenshot service listening on port ${PORT}`);
+  console.log(`[service] Screenshot microservice active on port ${PORT}`);
 });
