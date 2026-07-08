@@ -1,0 +1,17 @@
+{
+  "name": "playwright-screenshot-service",
+  "version": "1.0.0",
+  "description": "A dedicated Playwright screenshot microservice optimized for heavy, dynamic websites (CesiumJS 3D maps, dashboards, WebGL apps).",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "playwright": "^1.46.0"
+  }
+}
