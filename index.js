@@ -4,10 +4,10 @@ import { chromium } from "playwright";
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Tunable constants — highly optimized for memory footprint in server containers
-const NAV_TIMEOUT_MS = 60000;  // Max time to wait for page navigation
-const SETTLE_DELAY_MS = 15000; // Safely brought down from 20s to prevent excessive cache bloat
-const VIEWPORT = { width: 1280, height: 720 }; // Standard HD layout (drastically reduces RAM usage)
+// Optimized constants for low-memory container instances
+const NAV_TIMEOUT_MS = 60000; 
+const SETTLE_DELAY_MS = 15000; // Settle delay optimized to minimize streaming tile bloat
+const VIEWPORT = { width: 1280, height: 720 }; // Standard HD layout drastically reduces RAM overhead
 
 /**
  * GET /api/screenshot?url=<target>&fullPage=<true|false>
@@ -26,7 +26,7 @@ app.get("/api/screenshot", async (req, res) => {
     return res.status(400).json({ error: "Invalid URL provided" });
   }
 
-  const captureFullPage = fullPage !== \"false\";
+  const captureFullPage = fullPage !== "false";
   let browser;
 
   try {
@@ -36,23 +36,20 @@ app.get("/api/screenshot", async (req, res) => {
       args: [
         "--no-sandbox",
         "--disable-setuid-sandbox",
-        "--disable-dev-shm-usage",     // CRITICAL: Forces Chrome to use disk instead of small shared memory
+        "--disable-dev-shm-usage",     // Forces Chrome to utilize disk space instead of limited shared memory
         "--disable-gpu-sandbox",
-        "--use-gl=swiftshader",        // Enable stable software WebGL rendering
+        "--use-gl=swiftshader",        // Stable CPU-bound software WebGL engine
         "--enable-webgl",
         "--ignore-gpu-blocklist",
-        "--js-flags=--max-old-space-size=400", // CRITICAL: Restricts V8 engine heap size to trigger early GC
+        "--js-flags=--max-old-space-size=300", // Strictly limits browser V8 heap to trigger aggressive GC
         "--disable-extensions",
-        "--disable-default-apps",
-        "--disable-component-extensions-with-background-pages",
         "--mute-audio"
-      ]
+      ],
     });
 
-    // Create a strict isolated context with targeted dimensions
     const context = await browser.newContext({
       viewport: VIEWPORT,
-      deviceScaleFactor: 1 // Ensures standard crispness without multiplying RAM allocations
+      deviceScaleFactor: 1, // Keeps pixel density normal to prevent RAM multiplication
     });
 
     const page = await context.newPage();
@@ -63,10 +60,10 @@ app.get("/api/screenshot", async (req, res) => {
       timeout: NAV_TIMEOUT_MS,
     });
 
-    console.log(`[screenshot] Waiting ${SETTLE_DELAY_MS}ms for WebGL layer/3D tiles to settle...`);
+    console.log(`[screenshot] Waiting ${SETTLE_DELAY_MS}ms for 3D map assets to settle...`);
     await page.waitForTimeout(SETTLE_DELAY_MS);
 
-    console.log("[screenshot] Capturing snapshot buffer...");
+    console.log("[screenshot] Capturing visual buffer...");
     const buffer = await page.screenshot({
       type: "png",
       fullPage: captureFullPage,
@@ -74,9 +71,8 @@ app.get("/api/screenshot", async (req, res) => {
 
     res.set("Content-Type", "image/png");
     return res.send(buffer);
-
   } catch (err) {
-    console.error("[screenshot] Execution Error:", err);
+    console.error("[screenshot] Caught Error:", err);
     return res.status(500).json({
       error: "Failed to capture screenshot",
       details: err.message,
@@ -84,7 +80,7 @@ app.get("/api/screenshot", async (req, res) => {
   } finally {
     if (browser) {
       await browser.close();
-      console.log("[screenshot] Browser closed cleanly.");
+      console.log("[screenshot] Browser process closed cleanly.");
     }
   }
 });
@@ -94,5 +90,5 @@ app.get("/health", (req, res) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`[service] Screenshot microservice active on port ${PORT}`);
+  console.log(`Playwright screenshot service listening on port ${PORT}`);
 });
