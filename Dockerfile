@@ -4,7 +4,7 @@ FROM node:20-bookworm-slim
 # Avoid interactive prompts during apt installs
 ENV DEBIAN_FRONTEND=noninteractive
 
-# FORCE Playwright to use a shared global directory instead of a user-specific one
+# Direct Playwright to use a shared global directory accessible by all users
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 # ---- System dependencies required for headless Chromium/WebGL rendering ----
@@ -53,17 +53,17 @@ WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm install --omit=dev
 
-# Install Playwright's Chromium browser binary into the global /ms-playwright folder
+# Install Playwright's Chromium browser binary into the global path
 RUN npx playwright install --with-deps chromium
 
 # Copy application source
 COPY . .
 
-# Railway provides PORT via env var; default to 3000 for local runs
+# Environment config
 ENV PORT=3000
 EXPOSE 3000
 
-# Run as a non-root user for better container security
+# Configure a safe non-root execution user and grant path ownership
 RUN groupadd -r pwuser && useradd -r -g pwuser -G audio,video pwuser \
     && mkdir -p /home/pwuser/Downloads \
     && chown -R pwuser:pwuser /home/pwuser \
