@@ -4,10 +4,10 @@ FROM node:20-bookworm-slim
 # Avoid interactive prompts during apt installs
 ENV DEBIAN_FRONTEND=noninteractive
 
+# FORCE Playwright to use a shared global directory instead of a user-specific one
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+
 # ---- System dependencies required for headless Chromium/WebGL rendering ----
-# This list covers font rendering, GTK/X11 libs, audio, GL/GBM, and NSS —
-# everything Playwright's Chromium build needs to run in a headless
-# container without a real display or GPU.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     fonts-liberation \
@@ -44,7 +44,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     wget \
     xdg-utils \
     xvfb \
-    --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # ---- App setup ----
@@ -54,8 +53,7 @@ WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm install --omit=dev
 
-# Install Playwright's Chromium browser binary + its own OS deps helper
-# (--with-deps re-checks/adds anything apt-get above might have missed)
+# Install Playwright's Chromium browser binary into the global /ms-playwright folder
 RUN npx playwright install --with-deps chromium
 
 # Copy application source
@@ -69,7 +67,8 @@ EXPOSE 3000
 RUN groupadd -r pwuser && useradd -r -g pwuser -G audio,video pwuser \
     && mkdir -p /home/pwuser/Downloads \
     && chown -R pwuser:pwuser /home/pwuser \
-    && chown -R pwuser:pwuser /app
+    && chown -R pwuser:pwuser /app \
+    && chown -R pwuser:pwuser /ms-playwright
 
 USER pwuser
 
