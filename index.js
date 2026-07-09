@@ -4,13 +4,15 @@ import { chromium } from "playwright";
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Optimized constants for low-memory container instances
-const NAV_TIMEOUT_MS = 60000; 
-const SETTLE_DELAY_MS = 15000; // Settle delay optimized to minimize streaming tile bloat
-const VIEWPORT = { width: 1280, height: 720 }; // Standard HD layout drastically reduces RAM overhead
+// Tunable constants
+const NAV_TIMEOUT_MS = 60000; // Max time to wait for page navigation / networkidle
+const SETTLE_DELAY_MS = 20000; // Mandatory settle time for WebGL/map tiles/animations
+const VIEWPORT = { width: 1920, height: 1080 }; // Standard desktop resolution
 
 /**
  * GET /api/screenshot?url=<target>&fullPage=<true|false>
+ *
+ * Captures a PNG screenshot of the given URL using headless Chromium.
  */
 app.get("/api/screenshot", async (req, res) => {
   const { url, fullPage } = req.query;
@@ -26,30 +28,28 @@ app.get("/api/screenshot", async (req, res) => {
     return res.status(400).json({ error: "Invalid URL provided" });
   }
 
-  const captureFullPage = fullPage !== "false";
-  let browser;
+  // OPTIMIZATION: Default fullPage to false. Full-page scrolling/stitching 
+  // on WebGL/3D maps stalls the CPU software renderer.
+  const captureFullPage = fullPage === "true";
 
+  let browser;
   try {
-    console.log(`[screenshot] Launching browser instance...`);
     browser = await chromium.launch({
       headless: true,
       args: [
         "--no-sandbox",
         "--disable-setuid-sandbox",
-        "--disable-dev-shm-usage",     // Forces Chrome to utilize disk space instead of limited shared memory
+        "--disable-dev-shm-usage",
         "--disable-gpu-sandbox",
-        "--use-gl=swiftshader",        // Stable CPU-bound software WebGL engine
+        "--use-gl=swiftshader", // software WebGL rendering, important in headless/container environments
         "--enable-webgl",
         "--ignore-gpu-blocklist",
-        "--js-flags=--max-old-space-size=300", // Strictly limits browser V8 heap to trigger aggressive GC
-        "--disable-extensions",
-        "--mute-audio"
       ],
     });
 
     const context = await browser.newContext({
       viewport: VIEWPORT,
-      deviceScaleFactor: 1, // Keeps pixel density normal to prevent RAM multiplication
+      deviceScaleFactor: 1,
     });
 
     const page = await context.newPage();
@@ -60,19 +60,21 @@ app.get("/api/screenshot", async (req, res) => {
       timeout: NAV_TIMEOUT_MS,
     });
 
-    console.log(`[screenshot] Waiting ${SETTLE_DELAY_MS}ms for 3D map assets to settle...`);
+    // CRITICAL STEP: give heavy 3D/WebGL/map content time to finish rendering
+    console.log(`[screenshot] Waiting ${SETTLE_DELAY_MS}ms for dynamic content to settle...`);
     await page.waitForTimeout(SETTLE_DELAY_MS);
 
-    console.log("[screenshot] Capturing visual buffer...");
+    console.log("[screenshot] Capturing screenshot...");
     const buffer = await page.screenshot({
       type: "png",
       fullPage: captureFullPage,
+      timeout: 60000, // OPTIMIZATION: Extend screenshot action timeout to 60s to prevent sudden timeouts
     });
 
     res.set("Content-Type", "image/png");
     return res.send(buffer);
   } catch (err) {
-    console.error("[screenshot] Caught Error:", err);
+    console.error("[screenshot] Error:", err);
     return res.status(500).json({
       error: "Failed to capture screenshot",
       details: err.message,
@@ -80,11 +82,12 @@ app.get("/api/screenshot", async (req, res) => {
   } finally {
     if (browser) {
       await browser.close();
-      console.log("[screenshot] Browser process closed cleanly.");
+      console.log("[screenshot] Browser closed.");
     }
   }
 });
 
+// Simple health check for Railway
 app.get("/health", (req, res) => {
   res.status(200).json({ status: "ok" });
 });
