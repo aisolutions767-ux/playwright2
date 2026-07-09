@@ -4,18 +4,18 @@ import { chromium } from "playwright";
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Tunable constants
+// Tunable constants — Optimized to eliminate Out-Of-Memory Tab Crashes
 const NAV_TIMEOUT_MS = 60000; // Max time to wait for page navigation / networkidle
-const SETTLE_DELAY_MS = 20000; // Mandatory settle time for WebGL/map tiles/animations
-const VIEWPORT = { width: 1920, height: 1080 }; // Standard desktop resolution
+const SETTLE_DELAY_MS = 8000;  // Reduced from 20s to 8s to prevent software rendering memory bloat
+const VIEWPORT = { width: 1280, height: 720 }; // Optimized HD resolution (drastically lowers RAM footprint)
 
 /**
- * GET /api/screenshot?url=<target>&fullPage=<true|false>
+ * GET /api/screenshot?url=<target>&fullPage=<true|false>&settle=<ms>
  *
  * Captures a PNG screenshot of the given URL using headless Chromium.
  */
 app.get("/api/screenshot", async (req, res) => {
-  const { url, fullPage } = req.query;
+  const { url, fullPage, settle } = req.query;
 
   if (!url) {
     return res.status(400).json({ error: "Missing required query parameter: url" });
@@ -28,9 +28,12 @@ app.get("/api/screenshot", async (req, res) => {
     return res.status(400).json({ error: "Invalid URL provided" });
   }
 
-  // OPTIMIZATION: Default fullPage to false. Full-page scrolling/stitching 
-  // on WebGL/3D maps stalls the CPU software renderer.
+  // CRITICAL FIX: Default fullPage to false. 
+  // Stitching a 3D scroll layer causes rapid memory exhaustion.
   const captureFullPage = fullPage === "true";
+  
+  // Allow dynamic settle overrides if an n8n node occasionally needs more time
+  const dynamicSettleMs = settle ? parseInt(settle, 10) : SETTLE_DELAY_MS;
 
   let browser;
   try {
@@ -39,11 +42,14 @@ app.get("/api/screenshot", async (req, res) => {
       args: [
         "--no-sandbox",
         "--disable-setuid-sandbox",
-        "--disable-dev-shm-usage",
+        "--disable-dev-shm-usage", // Force disk memory over restrictive container shared memory bounds
         "--disable-gpu-sandbox",
-        "--use-gl=swiftshader", // software WebGL rendering, important in headless/container environments
+        "--use-gl=swiftshader",    // Software WebGL renderer
         "--enable-webgl",
         "--ignore-gpu-blocklist",
+        "--disable-audio-output",   // Disable overhead audio background threads
+        "--disable-speech-api",     // Shut down speech engine structures
+        '--js-flags="--max-old-space-size=512"', // Force aggressive V8 engine garbage collection
       ],
     });
 
@@ -60,15 +66,15 @@ app.get("/api/screenshot", async (req, res) => {
       timeout: NAV_TIMEOUT_MS,
     });
 
-    // CRITICAL STEP: give heavy 3D/WebGL/map content time to finish rendering
-    console.log(`[screenshot] Waiting ${SETTLE_DELAY_MS}ms for dynamic content to settle...`);
-    await page.waitForTimeout(SETTLE_DELAY_MS);
+    // Lower settle window stops the browser tab from accumulating unsafe memory levels
+    console.log(`[screenshot] Waiting ${dynamicSettleMs}ms for dynamic content to settle...`);
+    await page.waitForTimeout(dynamicSettleMs);
 
     console.log("[screenshot] Capturing screenshot...");
     const buffer = await page.screenshot({
       type: "png",
       fullPage: captureFullPage,
-      timeout: 60000, // OPTIMIZATION: Extend screenshot action timeout to 60s to prevent sudden timeouts
+      timeout: 30000,
     });
 
     res.set("Content-Type", "image/png");
